@@ -1,0 +1,120 @@
+name: hermes-dev
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    security_opt:
+      - label=disable
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_CONTEXT_LENGTH: "${CONTEXT_LENGTH:-65536}"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-30m}"
+    volumes:
+      - ${OLLAMA_DATA_DIR:-./data/ollama}:/root/.ollama
+    # Deliberately not published: Hermes uses the private Compose network.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *logging
+
+  model-init:
+    image: ollama/ollama:latest
+    restart: "no"
+    security_opt:
+      - label=disable
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: "http://ollama:11434"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3.5:9b}"
+      HERMES_MODEL: "${HERMES_MODEL:-hermes-local}"
+      CONTEXT_LENGTH: "${CONTEXT_LENGTH:-65536}"
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        ollama pull "$$OLLAMA_MODEL"
+        printf 'FROM %s\nPARAMETER num_ctx %s\n' "$$OLLAMA_MODEL" "$$CONTEXT_LENGTH" > /tmp/Modelfile
+        ollama create "$$HERMES_MODEL" -f /tmp/Modelfile
+    logging: *logging
+
+  hermes:
+    image: hermes-dev:local
+    build:
+      context: .
+      dockerfile: Dockerfile.hermes
+      args:
+        HERMES_IMAGE: "${HERMES_IMAGE:-nousresearch/hermes-agent:latest}"
+        DOTNET_IMAGE: "${DOTNET_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}"
+    restart: unless-stopped
+    # The official image needs root for s6 bootstrap, then drops to hermes.
+    # Do not add user: or init: here.
+    security_opt:
+      - label=disable
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      HERMES_DASHBOARD: 1
+      HERMES_HOME: /opt/data
+      HERMES_UID: "${HERMES_UID:-1000}"
+      HERMES_GID: "${HERMES_GID:-1000}"
+      HERMES_MODEL: "${HERMES_MODEL:-hermes-local}"
+      CONTEXT_LENGTH: "${CONTEXT_LENGTH:-65536}"
+      OLLAMA_HOST: "http://ollama:11434"
+      OLLAMA_BASE_URL: "http://ollama:11434/v1"
+      OPENAI_BASE_URL: "http://ollama:11434/v1"
+      OPENAI_API_KEY: ollama
+      DOTNET_ROOT: /usr/share/dotnet
+      DOTNET_CLI_HOME: /opt/data/home
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      NUGET_PACKAGES: /opt/data/home/.nuget/packages
+      GH_CONFIG_DIR: /opt/data/home/.config/gh
+      GH_TOKEN: "${GH_TOKEN:-}"
+      TZ: "${TZ:-Europe/Stockholm}"
+      HERMES_TIMEZONE: "${TZ:-Europe/Stockholm}"
+      DEV_ENV_CHECK: "compose-to-hermes-terminal-ok"
+      XDG_RUNTIME_DIR: /run/user/${HERMES_UID}
+      PULSE_SERVER: unix:/run/user/${HERMES_UID}/pulse/native
+      PULSE_COOKIE: /tmp/pulse-cookie
+    volumes:
+      - ${HERMES_DATA_DIR:-./data/hermes}:/opt/data
+      - ${WORKSPACE_DIR:-./workspace}:/workspace
+      - /run/user/${HERMES_UID}/pulse:/run/user/${HERMES_UID}/pulse
+      - ${HOME}/.config/pulse/cookie:/tmp/pulse-cookie:ro
+      - ./asound.conf:/etc/asound.conf:ro
+    working_dir: /workspace
+    # CLI-first dev container. No unconfigured gateway or public dashboard.
+#    command: [sleep, infinity]
+    command: ["gateway", "run"]
+    stdin_open: true
+    tty: true
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:${DEV_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:9119:9119"   # dashboard (only reached when HERMES_DASHBOARD=1)
+    logging: *logging

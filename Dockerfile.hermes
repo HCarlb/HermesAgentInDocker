@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+ARG HERMES_IMAGE=nousresearch/hermes-agent:latest
+ARG DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
+FROM ${DOTNET_IMAGE} AS dotnet
+FROM ${HERMES_IMAGE}
+USER root
+
+# SDK is installed IN Hermes so the agent can compile without docker exec.
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash ca-certificates curl wget git gh tree htop jq less nano tmux \
+    build-essential cmake ninja-build pkg-config gdb strace \
+    openssh-client rsync unzip zip sqlite3 ripgrep procps lsof \
+    iproute2 iputils-ping dnsutils netcat-openbsd \
+    libicu76 libssl3t64 zlib1g libstdc++6 libgssapi-krb5-2 \
+    libasound2t64 libasound2-plugins libportaudio2 alsa-utils tzdata \
+    && ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_CLI_HOME=/opt/data/home \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    NUGET_PACKAGES=/opt/data/home/.nuget/packages \
+    GH_CONFIG_DIR=/opt/data/home/.config/gh
+ENV PATH="/usr/share/dotnet:/opt/data/home/.dotnet/tools:/opt/data/home/.local/bin:${PATH}"
+COPY asound.conf /etc/asound.conf
+
+# Test the actual Hermes child-env builder, without printing credentials.
+COPY <<'PY' /usr/local/bin/verify-hermes-env
+#!/opt/hermes/.venv/bin/python
+import os
+import shutil
+import subprocess
+import sys
+sys.path.insert(0, '/opt/hermes')
+from tools.environments.local import build_subprocess_env
+names = (
+    'DEV_ENV_CHECK', 'GH_CONFIG_DIR', 'DOTNET_ROOT', 'DOTNET_CLI_HOME',
+    'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'NUGET_PACKAGES',
+    'OLLAMA_HOST', 'OLLAMA_BASE_URL', 'HERMES_MODEL', 'CONTEXT_LENGTH', 'TZ',
+)
+child = build_subprocess_env()
+failed = []
+for name in names:
+    ok = name in os.environ and child.get(name) == os.environ[name]
+    print(f'{name}: {"PASS" if ok else "FAIL"}')
+    if not ok:
+        failed.append(name)
+if os.environ.get('GH_TOKEN'):
+    ok = child.get('GH_TOKEN') == os.environ['GH_TOKEN']
+    print(f'GH_TOKEN: {"PASS" if ok else "FAIL"} (value hidden)')
+    if not ok:
+        failed.append('GH_TOKEN')
+else:
+    print('GH_TOKEN: not configured (optional)')
+for tool in ('dotnet', 'gh', 'tree', 'htop', 'git', 'node', 'npm', 'uv'):
+    ok = shutil.which(tool, path=child.get('PATH', '')) is not None
+    print(f'{tool}: {"PASS" if ok else "FAIL"}')
+    if not ok:
+        failed.append(tool)
+if child.get('HOME') != '/opt/data/home':
+    failed.append('persistent HOME')
+print('tool HOME:', child.get('HOME'))
+subprocess.run(['dotnet', '--list-sdks'], env=child, check=True)
+raise SystemExit(1 if failed else 0)
+PY
+RUN chmod 0755 /usr/local/bin/verify-hermes-env \
+    && dotnet --list-sdks | grep -E '^10[.]' \
+    && gh --version && tree --version && htop --version
+
+WORKDIR /workspace
+# Preserve the upstream s6 ENTRYPOINT and privilege-drop wrapper.
+CMD ["sleep", "infinity"]

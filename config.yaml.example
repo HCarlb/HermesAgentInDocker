@@ -1,0 +1,39 @@
+# Seed file: copy to data/hermes/config.yaml BEFORE first startup.
+# Afterwards edit the persistent copy, not this template.
+model:
+  provider: custom
+  default: "${HERMES_MODEL}"
+  base_url: "http://ollama:11434/v1"
+  context_length: 65536
+
+terminal:
+  # 'local' means INSIDE this Hermes container, not the Fedora host.
+  backend: local
+  cwd: /workspace
+  home_mode: profile
+  timeout: 180
+  env_passthrough:
+    - GH_TOKEN
+    - GH_CONFIG_DIR
+    - DOTNET_ROOT
+    - DOTNET_CLI_HOME
+    - DOTNET_CLI_TELEMETRY_OPTOUT
+    - DOTNET_NOLOGO
+    - NUGET_PACKAGES
+    - OLLAMA_HOST
+    - OLLAMA_BASE_URL
+    - HERMES_MODEL
+    - CONTEXT_LENGTH
+    - TZ
+    - DEV_ENV_CHECK
+
+compression:
+  enabled: true
+  threshold: 0.50
+
+auxiliary:
+  compression:
+    provider: main
+
+# Keep auxiliary requests on the same endpoint; no cloud fallback configured.
+fallback_providers: []
