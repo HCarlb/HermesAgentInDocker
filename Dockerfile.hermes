@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client rsync unzip zip sqlite3 ripgrep procps lsof \
     iproute2 iputils-ping dnsutils netcat-openbsd \
     libicu76 libssl3t64 zlib1g libstdc++6 libgssapi-krb5-2 \
-    libasound2t64 libasound2-plugins libportaudio2 alsa-utils tzdata \
+    libasound2t64 libasound2-plugins libportaudio2 alsa-utils ffmpeg tzdata portaudio19-dev libopus0 pulseaudio-utils \
     && ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     && rm -rf /var/lib/apt/lists/*
 
@@ -25,6 +25,11 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
     GH_CONFIG_DIR=/opt/data/home/.config/gh
 ENV PATH="/usr/share/dotnet:/opt/data/home/.dotnet/tools:/opt/data/home/.local/bin:${PATH}"
 COPY asound.conf /etc/asound.conf
+
+RUN UV="$(find /opt/hermes/tools -maxdepth 2 -name uv -type f | head -n1)" \
+    && "$UV" pip install --upgrade --python /opt/hermes/.venv/bin/python \
+       --exclude-newer-package edge-tts=2026-10-15T00:00:00Z \
+       sounddevice numpy faster-whisper "edge-tts>=7.3.0"
 
 # Test the actual Hermes child-env builder, without printing credentials.
 COPY <<'PY' /usr/local/bin/verify-hermes-env

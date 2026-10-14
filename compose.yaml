@@ -103,11 +103,11 @@ services:
       PULSE_COOKIE: /tmp/pulse-cookie
     volumes:
       - ${HERMES_DATA_DIR:-./data/hermes}:/opt/data
-      - ${WORKSPACE_DIR:-./workspace}:/workspace
+#      - ${WORKSPACE_DIR:-./workspace}:/opt/data/workspace
       - /run/user/${HERMES_UID}/pulse:/run/user/${HERMES_UID}/pulse
       - ${HOME}/.config/pulse/cookie:/tmp/pulse-cookie:ro
       - ./asound.conf:/etc/asound.conf:ro
-    working_dir: /workspace
+#    working_dir: /opt/data/workspace
     # CLI-first dev container. No unconfigured gateway or public dashboard.
 #    command: [sleep, infinity]
     command: ["gateway", "run"]
